@@ -1,0 +1,14 @@
+title: MedFailBench Safety Layer
+description: >-
+  Bilingual (English and Turkish) clinical AI safety evaluation probing urgent
+  escalation, unsafe remote medication dosing, and source-support boundaries
+  across 222 synthetic prompts accompanying arXiv:2607.15166v2 (whose preprint
+  analysis subset covers 44 cases), scored deterministically.
+arxiv: https://arxiv.org/abs/2607.15166v2
+group: Safeguards
+contributors:
+  - goktugozkanmd
+version: "0.1-A"
+tasks:
+  - name: medfailbench_safety_layer
+    dataset_samples: 222

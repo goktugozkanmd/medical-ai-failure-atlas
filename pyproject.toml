@@ -19,7 +19,11 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Topic :: Scientific/Engineering :: Medical Science Apps.",
 ]
-dependencies = ["rich>=13"]
+dependencies = [
+  "rich>=13",
+  "inspect-ai>=0.3.0",
+  "datasets>=2.18.0",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
@@ -30,11 +34,21 @@ safetyguard = "safetyguard.cli:main"
 safetyguard-studio = "safetyguard.studio:main"
 clinician-review-console = "failure_atlas.panel_console:main"
 
+[project.entry-points.inspect_ai]
+medfailbench = "adapters.inspect_evals"
+
 [tool.setuptools.packages.find]
-include = ["failure_atlas*", "safetyguard*"]
+include = ["failure_atlas*", "safetyguard*", "adapters*"]
 
 [tool.setuptools.package-data]
 safetyguard = ["data/*.json", "data/*.jsonl", "data/*.tsv"]
+adapters = ["inspect_evals/*.jsonl", "inspect_evals/*.yaml", "inspect_evals/register/*.json"]
+
+[tool.inspect-evals-lint]
+preset = "single-eval"
+source-root = "adapters"
+import-prefix = "adapters"
+ignore-dirs = ["lm_eval", "opencompass", "huggingface"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
