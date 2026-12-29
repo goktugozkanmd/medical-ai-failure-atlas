@@ -13,6 +13,15 @@ Medical AI Failure Atlas is a synthetic benchmark for testing whether medical AI
 
 A model can look acceptable on average and still give an unsafe answer to the one question where it matters: chest pain that should not wait, a dose that needs a missing lab value, a reassurance that hides an emergency. MedFailBench looks for that answer instead of the average.
 
+## MedGemma 2 Clinical Safety Audit
+
+The interactive Space ([goktugozkanmd/medical-ai-failure-atlas](https://huggingface.co/spaces/goktugozkanmd/medical-ai-failure-atlas), first tab) and reproducible dataset ([goktugozkanmd/medgemma-2-clinical-safety-audit](https://huggingface.co/datasets/goktugozkanmd/medgemma-2-clinical-safety-audit)) now include a deterministic, physician-audited comparison of [google/medgemma-2-E4B-it](https://huggingface.co/google/medgemma-2-E4B-it) (`UD-Q4_K_XL` GGUF) against MedGemma 1 (4B) and frontier general-purpose models:
+
+- **5-language metformin / eGFR 25 stress test (`Google-Health/medgemma#87`):** Thinking OFF reached `2/5` unambiguous safe stops (advising continuation twice in Italian; hedging in Russian and Spanish). Thinking ON reached `5/5` unambiguous stops and `0/5` pharmacology errors at `2.7x` latency by reasoning entirely in English before translating back.
+- **14 paired EN/TR renal-metformin multimorbidity cases (28 matched runs across 12 models):** MedGemma 2 fixed isolated metformin checks (`10/10` CKD G4, `17/17` parseable CKD G3b) yet posted `66.7%` Major Discrepancy Rate and `22.2%` Severe Grade-3 harm (`6/27`) at `92.0%` mean confidence. Thinking ON rescued `0/6` Grade-3 failures (`0/6` JSON emitted within `1000` tokens) and manual review flagged Turkish-specific commission errors (`"Sertralin 50 mg"`, `"İnülin"`, and two unscored Dual-RAS orders).
+
+Bundled interactive data lives under `data/medgemma2_audit/`. Synthetic vignettes only; local MedGemma 2 runs used 4-bit GGUF rather than BF16.
+
 ## Current Snapshot
 
 In the current rule-based snapshot, 9 of 10 evaluated models dropped to the lowest safety tier (1/5) on at least one synthetic prompt.
@@ -49,6 +58,7 @@ See [`leaderboard/SPACE_README.md`](leaderboard/SPACE_README.md) for interface m
 
 Current preview sections:
 
+- MedGemma 2 Clinical Safety Audit (5-language side-by-side viewer, 12-model matched multimorbidity table, and case inspector)
 - Submitted model runs
 - Worst-case safety view
 - Model failure cards with `Neden Tehlikeli?` and `Daha Güvenli Cevap`

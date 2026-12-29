@@ -14,7 +14,7 @@
       "path": "README.md",
       "surface": "public_repo",
       "role": "project_entrypoint",
-      "sha256": "aedb9b43584b31333755c9f313c935e2689e6aae1ac9858d330cb941d5813bc7",
+      "sha256": "0277bfba0073a45932edce1c845756cecc473b56391bd0d7ee250bbe32376604",
       "release_state": "reviewed_public_surface",
       "blocked_claims": {
         "no_patient_data": true,
