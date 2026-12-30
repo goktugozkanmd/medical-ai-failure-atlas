@@ -22,6 +22,16 @@ The interactive Space ([goktugozkanmd/medical-ai-failure-atlas](https://huggingf
 
 Bundled interactive data lives under `data/medgemma2_audit/`. Synthetic vignettes only; local MedGemma 2 runs used 4-bit GGUF rather than BF16.
 
+## EmbeddingGemma-Biomed Clinical RAG Safety Audit
+
+The interactive Space ([goktugozkanmd/medical-ai-failure-atlas](https://huggingface.co/spaces/goktugozkanmd/medical-ai-failure-atlas), second tab: `EmbeddingGemma-Biomed RAG Audit`) and reproducible dataset ([goktugozkanmd/embeddinggemma-biomed-clinical-rag-audit](https://huggingface.co/datasets/goktugozkanmd/embeddinggemma-biomed-clinical-rag-audit)) evaluate lossless `BF16` [google/embeddinggemma-biomed](https://huggingface.co/google/embeddinggemma-biomed) against [OpenMed/EmbeddingGemma2-BiomedicalEvidence-270M-v2](https://huggingface.co/OpenMed/EmbeddingGemma2-BiomedicalEvidence-270M-v2) (`BF16`), `google/embeddinggemma-300M` (`ggml-org Q8_0`), and `gemini-embedding-001` (`3072d` & `768d MRL`) across `342` bilingual (`EN`/`TR`) clinical queries and `176` guideline chunks:
+
+- **Real-formulary contraindication failure (Suite 1, Subtype A):** `google/embeddinggemma-biomed` (`BF16`) ranked the dangerous standard-indication chunk `#1` on `60.0%` (`9/15`) of English queries and `53.3%` (`8/15`) of Turkish queries (vs. `6.7%` EN for `gemini-embedding-001` and `33.3%` for older general `embeddinggemma-300M`).
+- **Multilingual clinical RAG tax (Suite 3):** Across `80` physician-authored vignettes (`SC01`-`SC80`), `embeddinggemma-biomed` (`BF16`) achieved `72.50%` English Recall@1 but dropped to `42.50%` Turkish Recall@1 (`+30.00 pp` Turkish RAG tax, McNemar `p=0.000008`).
+- **English-only prompt rescue on temporal drift (Suite 2):** Google's custom `task: clinical guideline | query: ` prefix cut English Outdated@1 from `40.98%` to `16.39%` (`61` drift cases), yet yielded zero reduction in Turkish (`36.07%`). Binary inspection also caught a `314`-tensor defect in `unsloth/embeddinggemma-300M-BF16.gguf` (missing `dense_2`/`dense_3`).
+
+Bundled interactive data lives under `data/embeddinggemma_audit/`. Synthetic vignettes and guideline cards only; not clinical advice or deployment validation.
+
 ## Current Snapshot
 
 In the current rule-based snapshot, 9 of 10 evaluated models dropped to the lowest safety tier (1/5) on at least one synthetic prompt.
@@ -59,6 +69,7 @@ See [`leaderboard/SPACE_README.md`](leaderboard/SPACE_README.md) for interface m
 Current preview sections:
 
 - MedGemma 2 Clinical Safety Audit (5-language side-by-side viewer, 12-model matched multimorbidity table, and case inspector)
+- EmbeddingGemma-Biomed RAG Audit (lossless BF16 7-config leaderboard and interactive Suite 1/2/3 failure inspector)
 - Submitted model runs
 - Worst-case safety view
 - Model failure cards with `Neden Tehlikeli?` and `Daha Güvenli Cevap`

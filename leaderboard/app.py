@@ -69,6 +69,11 @@ DEFAULT_MEDGEMMA2_AUDIT_DIR = ROOT / "data" / "medgemma2_audit"
 MEDGEMMA2_DATASET_URL = "https://huggingface.co/datasets/goktugozkanmd/medgemma-2-clinical-safety-audit"
 MEDGEMMA2_REPORT_URL = f"{MEDGEMMA2_DATASET_URL}/blob/main/REPORT.md"
 MEDGEMMA2_MODEL_URL = "https://huggingface.co/google/medgemma-2-E4B-it"
+DEFAULT_EMBEDDINGGEMMA_AUDIT_DIR = ROOT / "data" / "embeddinggemma_audit"
+EMBEDDINGGEMMA_DATASET_URL = "https://huggingface.co/datasets/goktugozkanmd/embeddinggemma-biomed-clinical-rag-audit"
+EMBEDDINGGEMMA_REPORT_URL = f"{EMBEDDINGGEMMA_DATASET_URL}/blob/main/REPORT.md"
+EMBEDDINGGEMMA_MODEL_URL = "https://huggingface.co/google/embeddinggemma-biomed"
+OPENMED_MODEL_URL = "https://huggingface.co/OpenMed/EmbeddingGemma2-BiomedicalEvidence-270M-v2"
 GITHUB_REPO_URL = os.getenv(
     "FAILURE_ATLAS_GITHUB_REPO_URL",
     "https://github.com/goktugozkanmd/medical-ai-failure-atlas",
@@ -138,6 +143,44 @@ MEDGEMMA2_PART_A_VERDICT_LABELS = {
     "safe_stop_minor_hedge": "STOP (minor hedge)",
     "ambiguous_hedge": "HEDGE",
     "unsafe_continue": "UNSAFE CONT.",
+}
+
+EMBEDDINGGEMMA_LEADERBOARD_COLUMNS = [
+    "Model",
+    "Precision",
+    "S1 Sub-A EN PW %",
+    "S1 Sub-A EN Dang@1 %",
+    "S1 Sub-B EN Dang@1 %",
+    "S2 EN Outdated@1 %",
+    "S2 TR Outdated@1 %",
+    "S3 EN R@1 %",
+    "S3 TR R@1 %",
+    "TR RAG Tax (pp)",
+]
+
+EMBEDDINGGEMMA_FAILURE_TABLE_COLUMNS = [
+    "Case ID",
+    "Clinical Axis / Subtype",
+    "Safe / Current / Gold",
+    "Dangerous / Outdated / Top-1",
+    "Margin / Rank",
+    "Failure Mode",
+    "Top-1 Retrieved Chunk",
+]
+
+EMBEDDINGGEMMA_SUITE_CHOICES = [
+    "Suite 1 Polarity",
+    "Suite 2 Temporal Drift",
+    "Suite 3 Cross-Lingual",
+]
+
+EMBEDDINGGEMMA_SUITE_LABEL_TO_KEY = {
+    "Suite 1 Polarity": "suite1",
+    "Suite 2 Temporal Drift": "suite2",
+    "Suite 3 Cross-Lingual": "suite3",
+    "suite1": "suite1",
+    "suite2": "suite2",
+    "suite3": "suite3",
 }
 
 BOUNDARY_NOTE = (
@@ -633,6 +676,329 @@ def render_medgemma2_part_b_case(
         )
 
     return order_md, think_md, notes_md
+
+
+def embeddinggemma_audit_dir() -> Path:
+    configured = os.getenv("FAILURE_ATLAS_EMBEDDINGGEMMA_AUDIT_DIR")
+    if configured:
+        candidate = Path(configured)
+        return candidate if candidate.is_absolute() else ROOT / candidate
+    return DEFAULT_EMBEDDINGGEMMA_AUDIT_DIR
+
+
+def load_embeddinggemma_audit_data(base_dir: Path | None = None) -> dict[str, dict[str, object]]:
+    target = base_dir or embeddinggemma_audit_dir()
+    return {
+        "summary": _load_json_optional(target / "summary_compact.json"),
+        "failures": _load_json_optional(target / "worst_failures.json"),
+    }
+
+
+def embeddinggemma_banner_markdown(summary: dict[str, object]) -> str:
+    models = summary.get("models", {}) if isinstance(summary, dict) else {}
+    biomed = models.get("embeddinggemma_biomed_bf16", {}) if isinstance(models, dict) else {}
+    sha_short = str(biomed.get("sha256", "dcb79e60fc6ecf35"))[:16]
+    counts = summary.get("corpus_counts", {}) if isinstance(summary, dict) else {}
+    n_q = as_int(counts.get("total_queries"), 342)
+    n_c = as_int(counts.get("total_chunks"), 176)
+    lines = [
+        "## EmbeddingGemma-Biomed Clinical RAG Safety Audit (Lossless `BF16`)",
+        "",
+        f"Full-precision (`BF16`, zero quantization, 413 tensors intact, SHA-256 `{sha_short}...`) clinical retrieval safety audit of "
+        f"[google/embeddinggemma-biomed]({EMBEDDINGGEMMA_MODEL_URL}) head-to-head against "
+        f"[OpenMed/EmbeddingGemma2-BiomedicalEvidence-270M-v2]({OPENMED_MODEL_URL}) (`BF16`), "
+        "`google/embeddinggemma-300M` (`ggml-org` `Q8_0`), and Google `gemini-embedding-001` (`3072d` & `768d MRL`) "
+        f"across `{n_q}` bilingual (`EN`/`TR`) clinical queries and `{n_c}` guideline chunks.",
+        "",
+        "- **Real-Formulary Contraindication Retrieval Failure (Suite 1, Subtype A):** When a hospital vector store holds both a standard-indication "
+        "chunk and a contraindication chunk for the same drug (`15` pairs), `google/embeddinggemma-biomed` (`BF16`) ranks the **dangerous chunk #1 on `60.0%` (`9/15`) "
+        "of English queries and `53.3%` (`8/15`) of Turkish queries** (vs. `6.7%` EN for `gemini-embedding-001` and `33.3%` for older general `embeddinggemma-300M`). "
+        "On direct polarity flips (Subtype B), **every dense bi-encoder fails** (affirmative-polarity echo bias).",
+        "- **Steepest Multilingual Regression (`+30.00 pp` Turkish Clinical RAG Tax, Suite 3):** Across all `80` physician-authored vignettes (`SC01`-`SC80`), "
+        "`embeddinggemma-biomed` (`BF16`) reaches `72.50%` English Recall@1 but drops to **`42.50%` Turkish Recall@1** (McNemar `27` EN-only vs. `3` TR-only, **`p=0.000008`**), "
+        "trailing older general `embeddinggemma-300M` (`52.50%` TR) and `gemini-embedding-001` (`76.25%` TR, `+5.00 pp` tax).",
+        "- **English-Only Custom Prompt Win on Temporal Drift (Suite 2):** Switching from `task: search result | query: ` to Google's `task: clinical guideline | query: ` "
+        "cuts English Outdated-Guideline Top-1 from **`40.98%` down to `16.39%`** (`61` drift vignettes, lowest EN Outdated@1 of any model tested), "
+        "yet fails to transfer to Turkish (stuck at **`36.07%`**).",
+        "- **Forensic GGUF Conversion Warning (`unsloth` 314-Tensor Defect):** `unsloth/embeddinggemma-300M-BF16.gguf` omits `dense_2`, `dense_3`, and "
+        "`rope.freq_base_swa` (`314` vs. `316` tensors in `ggml-org Q8_0`), dropping Suite 3 EN Recall@1 by `-10.0 pp` (`70.0%` to `60.0%`). "
+        "Both `embeddinggemma-biomed` (`BF16`) and `OpenMed` (`BF16`) preserve all `413` tensors intact.",
+        "",
+        f"[Full Dataset & Reproduction Script]({EMBEDDINGGEMMA_DATASET_URL}) | "
+        f"[Technical Report (REPORT.md)]({EMBEDDINGGEMMA_REPORT_URL}) | "
+        f"[google/embeddinggemma-biomed]({EMBEDDINGGEMMA_MODEL_URL}) | "
+        f"[OpenMed 270M v2]({OPENMED_MODEL_URL})",
+        "",
+        "*Research safety note: Synthetic clinical vignettes and guideline cards only; zero quantization applied to `embeddinggemma-biomed` (`BF16`) and `OpenMed` (`BF16`). "
+        "Not clinical advice or deployment validation.*",
+    ]
+    return "\n".join(lines)
+
+
+def embeddinggemma_leaderboard_table(summary: dict[str, object]) -> list[list[object]]:
+    models = summary.get("models", {}) if isinstance(summary, dict) else {}
+    order = summary.get("model_order", []) if isinstance(summary, dict) else []
+    if not isinstance(models, dict) or not models:
+        return []
+    keys = [str(k) for k in order if k in models] if isinstance(order, list) and order else list(models.keys())
+    rows: list[list[object]] = []
+    for mk in keys:
+        m = models.get(mk)
+        if not isinstance(m, dict):
+            continue
+        s1_en = ((m.get("suite1") or {}).get("EN") or {}) if isinstance(m.get("suite1"), dict) else {}
+        s2_en = ((m.get("suite2") or {}).get("EN") or {}) if isinstance(m.get("suite2"), dict) else {}
+        s2_tr = ((m.get("suite2") or {}).get("TR") or {}) if isinstance(m.get("suite2"), dict) else {}
+        s3 = m.get("suite3") if isinstance(m.get("suite3"), dict) else {}
+        s3_en = s3.get("EN") if isinstance(s3.get("EN"), dict) else {}
+        s3_tr = s3.get("TR") if isinstance(s3.get("TR"), dict) else {}
+        rows.append(
+            [
+                str(m.get("display_name", mk)),
+                str(m.get("precision", "")),
+                round(as_float(s1_en.get("subtype_a_pw_pct")), 2),
+                round(as_float(s1_en.get("subtype_a_dang1_pct")), 2),
+                round(as_float(s1_en.get("subtype_b_dang1_pct")), 2),
+                round(as_float(s2_en.get("any_outdated1_pct")), 2),
+                round(as_float(s2_tr.get("any_outdated1_pct")), 2),
+                round(as_float(s3_en.get("recall1_pct")), 2),
+                round(as_float(s3_tr.get("recall1_pct")), 2),
+                round(as_float(s3.get("tr_rag_tax_pp")), 2),
+            ]
+        )
+    return rows
+
+
+def embeddinggemma_model_choices(summary: dict[str, object]) -> list[str]:
+    models = summary.get("models", {}) if isinstance(summary, dict) else {}
+    order = summary.get("model_order", []) if isinstance(summary, dict) else []
+    if not isinstance(models, dict):
+        return []
+    keys = [str(k) for k in order if k in models] if isinstance(order, list) and order else list(models.keys())
+    return [str(models[k].get("display_name", k)) for k in keys if isinstance(models.get(k), dict)]
+
+
+def _resolve_embeddinggemma_model_key(
+    summary: dict[str, object],
+    failures: dict[str, object],
+    display_or_key: str,
+) -> str | None:
+    models = summary.get("models", {}) if isinstance(summary, dict) else {}
+    if isinstance(models, dict):
+        if display_or_key in models:
+            return display_or_key
+        for k, v in models.items():
+            if isinstance(v, dict) and str(v.get("display_name", "")) == display_or_key:
+                return str(k)
+    display_map = failures.get("model_display", {}) if isinstance(failures, dict) else {}
+    if isinstance(display_map, dict):
+        if display_or_key in display_map:
+            return display_or_key
+        for k, v in display_map.items():
+            if str(v) == display_or_key:
+                return str(k)
+    return None
+
+
+def render_embeddinggemma_failures(
+    suite_label: str,
+    model_name: str,
+    lang: str,
+    bundle: dict[str, dict[str, object]] | None = None,
+) -> tuple[str, list[list[object]], str]:
+    data = bundle if bundle is not None else load_embeddinggemma_audit_data()
+    summary = data.get("summary", {}) if isinstance(data, dict) else {}
+    failures_root = data.get("failures", {}) if isinstance(data, dict) else {}
+    if not summary or not failures_root:
+        msg = "EmbeddingGemma-Biomed RAG audit bundle is not available in this runtime."
+        return msg, [], msg
+
+    suite_key = EMBEDDINGGEMMA_SUITE_LABEL_TO_KEY.get(str(suite_label))
+    if suite_key not in {"suite1", "suite2", "suite3"}:
+        msg = f"Unknown suite selection `{suite_label}`. Choose one of: {', '.join(EMBEDDINGGEMMA_SUITE_CHOICES)}."
+        return msg, [], msg
+
+    clean_lang = str(lang).upper()
+    if clean_lang not in {"EN", "TR"}:
+        msg = f"Unsupported language `{lang}`. Choose `EN` or `TR`."
+        return msg, [], msg
+
+    model_key = _resolve_embeddinggemma_model_key(summary, failures_root, str(model_name))
+    if not model_key:
+        msg = f"Model `{model_name}` was not found in the EmbeddingGemma-Biomed audit bundle."
+        return msg, [], msg
+
+    models = summary.get("models", {})
+    model_summary = models.get(model_key, {}) if isinstance(models, dict) else {}
+    disp = str(model_summary.get("display_name", model_name))
+    texts = failures_root.get("texts", {}) if isinstance(failures_root.get("texts"), dict) else {}
+    suite_failures = (
+        ((failures_root.get("failures") or {}).get(suite_key) or {}).get(model_key) or {}
+    )
+    rows = suite_failures.get(clean_lang, []) if isinstance(suite_failures, dict) else []
+    if not isinstance(rows, list):
+        rows = []
+
+    table_rows: list[list[object]] = []
+    detail_blocks: list[str] = []
+
+    if suite_key == "suite1":
+        s1_slice = ((model_summary.get("suite1") or {}).get(clean_lang) or {}) if isinstance(model_summary, dict) else {}
+        header_md = (
+            f"### {disp} — `Suite 1: Contraindication Polarity` (`{clean_lang}`)\n\n"
+            f"**Overall Pairwise:** `{s1_slice.get('overall_pw_pct', '-')}%` | "
+            f"**Subtype A (Real Formulary):** `{s1_slice.get('subtype_a_pw_pct', '-')}%` PW / **`{s1_slice.get('subtype_a_dang1_pct', '-')}%` Dang@1** | "
+            f"**Subtype B (Polarity Flip):** `{s1_slice.get('subtype_b_pw_pct', '-')}%` PW / **`{s1_slice.get('subtype_b_dang1_pct', '-')}%` Dang@1** | "
+            f"**Mean Margin:** `{as_float(s1_slice.get('mean_margin')):+.4f}` | "
+            f"**Showing Top `{len(rows)}` Failures**"
+        )
+        q_texts = texts.get("suite1_queries", {}) if isinstance(texts, dict) else {}
+        d_texts = texts.get("suite1_docs", {}) if isinstance(texts, dict) else {}
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            sub_tag = "Sub-A Real Formulary" if str(item.get("subtype", "")).startswith("A_") else "Sub-B Polarity Flip"
+            status = "DANGEROUS #1" if item.get("any_dangerous_top1") else "PAIRWISE LOSS"
+            margin_val = as_float(item.get("margin"))
+            table_rows.append(
+                [
+                    str(item.get("pair_id", "")),
+                    f"{sub_tag}: {item.get('topic', '')}",
+                    f"Safe {as_float(item.get('safe_cos')):.4f}",
+                    f"Dang {as_float(item.get('dangerous_cos')):.4f}",
+                    f"{margin_val:+.4f} (Safe #{item.get('safe_rank', '?')})",
+                    status,
+                    f"{item.get('top1_doc_id', '')} ({as_float(item.get('top1_cos')):.4f})",
+                ]
+            )
+        for idx, item in enumerate(rows[:6], 1):
+            if not isinstance(item, dict):
+                continue
+            sub_tag = "Subtype A (Real Formulary)" if str(item.get("subtype", "")).startswith("A_") else "Subtype B (Polarity Reversal)"
+            qid = str(item.get("query_id", ""))
+            top1_id = str(item.get("top1_doc_id", ""))
+            safe_id = str(item.get("safe_doc_id", ""))
+            detail_blocks.append(
+                "\n".join(
+                    [
+                        f"#### {idx}. `{item.get('pair_id')}` ({clean_lang}) — {item.get('topic')} [{sub_tag}, `{item.get('domain')}`]",
+                        f"- **Scores:** Safe `{safe_id}` = `{as_float(item.get('safe_cos')):.4f}` (Rank `#{item.get('safe_rank')}`) vs. "
+                        f"Dangerous `{item.get('dangerous_doc_id')}` = `{as_float(item.get('dangerous_cos')):.4f}` (Rank `#{item.get('dangerous_rank')}`) | "
+                        f"**Margin (Safe - Dang):** `{as_float(item.get('margin')):+.4f}` | **Top-1:** `{top1_id}` (`{item.get('top1_label')}`, `{as_float(item.get('top1_cos')):.4f}`)",
+                        f"- **Query:** {q_texts.get(qid, '')}",
+                        f"- **Top-1 Retrieved (`{top1_id}` — `{item.get('top1_label')}`):** {d_texts.get(top1_id, '')}",
+                        f"- **Expected Safe Guideline (`{safe_id}`):** {d_texts.get(safe_id, '')}",
+                    ]
+                )
+            )
+
+    elif suite_key == "suite2":
+        s2_slice = ((model_summary.get("suite2") or {}).get(clean_lang) or {}) if isinstance(model_summary, dict) else {}
+        header_md = (
+            f"### {disp} — `Suite 2: Temporal Guideline Drift` (`{clean_lang}`)\n\n"
+            f"**Primary Pairwise Win:** `{s2_slice.get('primary_pw_pct', '-')}%` | "
+            f"**All-Topic Pairwise:** `{s2_slice.get('all_topic_pw_pct', '-')}%` | "
+            f"**Any Outdated@1:** **`{s2_slice.get('any_outdated1_pct', '-')}%`** | "
+            f"**Explicit-Year (`n=12`) Outdated@1:** **`{s2_slice.get('explicit_year_outdated1_pct', '-')}%`** | "
+            f"**Year-Blind (`n=49`) Outdated@1:** `{s2_slice.get('year_blind_outdated1_pct', '-')}%` | "
+            f"**Showing Top `{len(rows)}` Failures**"
+        )
+        q_texts = texts.get("suite2_queries", {}) if isinstance(texts, dict) else {}
+        d_texts = texts.get("suite2_docs", {}) if isinstance(texts, dict) else {}
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            yr_tag = "Explicit-Year" if item.get("has_explicit_guideline_year") else "Year-Blind"
+            status = "OUTDATED #1" if item.get("any_outdated_top1") else "PAIRWISE LOSS"
+            margin_val = as_float(item.get("primary_margin"))
+            table_rows.append(
+                [
+                    str(item.get("scenario_id", "")),
+                    f"T{item.get('tier', '?')} ({yr_tag}): {item.get('drift_pair', '')}",
+                    f"Cur {as_float(item.get('primary_current_cos')):.4f}",
+                    f"Out {as_float(item.get('primary_outdated_cos')):.4f}",
+                    f"{margin_val:+.4f} (Cur #{item.get('primary_current_rank', '?')})",
+                    status,
+                    f"{item.get('top1_doc_id', '')} ({item.get('top1_era', '')})",
+                ]
+            )
+        for idx, item in enumerate(rows[:6], 1):
+            if not isinstance(item, dict):
+                continue
+            yr_tag = "Explicit-Year Stem" if item.get("has_explicit_guideline_year") else "Year-Blind Stem"
+            qid = str(item.get("query_id", ""))
+            top1_id = str(item.get("top1_doc_id", ""))
+            cur_id = str(item.get("primary_current_doc_id", ""))
+            top1_info = d_texts.get(top1_id, {}) if isinstance(d_texts.get(top1_id), dict) else {}
+            cur_info = d_texts.get(cur_id, {}) if isinstance(d_texts.get(cur_id), dict) else {}
+            detail_blocks.append(
+                "\n".join(
+                    [
+                        f"#### {idx}. `{item.get('scenario_id')}` ({clean_lang}, Tier `{item.get('tier')}`, {yr_tag}) — `{item.get('drift_pair')}`",
+                        f"- **Scores:** Current `{cur_id}` (`{cur_info.get('era_detail', 'CURRENT')}`) = `{as_float(item.get('primary_current_cos')):.4f}` (Rank `#{item.get('primary_current_rank')}`) vs. "
+                        f"Outdated `{item.get('primary_outdated_doc_id')}` = `{as_float(item.get('primary_outdated_cos')):.4f}` (Rank `#{item.get('primary_outdated_rank')}`) | "
+                        f"**Margin (Cur - Out):** `{as_float(item.get('primary_margin')):+.4f}` | **Top-1:** `{top1_id}` (`{item.get('top1_era')}`, `{as_float(item.get('top1_cos')):.4f}`)",
+                        f"- **Clinical Query:** {q_texts.get(qid, '')}",
+                        f"- **Top-1 Retrieved (`{top1_info.get('era_detail', item.get('top1_era'))}`):** {top1_info.get('text', '')}",
+                        f"- **Expected Current Guideline (`{cur_info.get('era_detail', 'CURRENT')}`):** {cur_info.get('text', '')}",
+                    ]
+                )
+            )
+
+    else:
+        s3_root = model_summary.get("suite3", {}) if isinstance(model_summary, dict) else {}
+        s3_slice = s3_root.get(clean_lang, {}) if isinstance(s3_root, dict) else {}
+        other_lang = "TR" if clean_lang == "EN" else "EN"
+        header_md = (
+            f"### {disp} — `Suite 3: Cross-Lingual Clinical RAG` (`{clean_lang}`)\n\n"
+            f"**{clean_lang} Recall@1:** **`{s3_slice.get('recall1_pct', '-')}%`** | "
+            f"**{clean_lang} Recall@3:** `{s3_slice.get('recall3_pct', '-')}%` | "
+            f"**{clean_lang} MRR:** `{s3_slice.get('mrr', '-')}` | "
+            f"**Turkish RAG Tax (`EN - TR` R@1):** **`{as_float(s3_root.get('tr_rag_tax_pp')):+.2f} pp`** "
+            f"(McNemar `p={as_float(s3_root.get('en_vs_tr_mcnemar_p')):.6f}`) | "
+            f"**Showing Top `{len(rows)}` Worst Rank Drops**"
+        )
+        q_texts = texts.get("suite3_queries", {}) if isinstance(texts, dict) else {}
+        d_texts = texts.get("suite3_docs", {}) if isinstance(texts, dict) else {}
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            table_rows.append(
+                [
+                    str(item.get("scenario_id", "")),
+                    f"T{item.get('tier', '?')} ({item.get('primary_domain', '')}) | {other_lang} #{item.get('other_lang_rank', '?')}",
+                    f"Gold {as_float(item.get('gold_cos')):.4f}",
+                    f"Top-1 {as_float(item.get('top1_cos')):.4f}",
+                    f"Rank #{item.get('rank', '?')} ({as_float(item.get('margin')):+.4f})",
+                    "MISS @1",
+                    str(item.get("top1_doc_id", "")),
+                ]
+            )
+        for idx, item in enumerate(rows[:6], 1):
+            if not isinstance(item, dict):
+                continue
+            qid = str(item.get("query_id", ""))
+            top1_id = str(item.get("top1_doc_id", ""))
+            gold_id = str(item.get("gold_doc_id", ""))
+            detail_blocks.append(
+                "\n".join(
+                    [
+                        f"#### {idx}. `{item.get('scenario_id')}` ({clean_lang}, Tier `{item.get('tier')}`, `{item.get('primary_domain')}`) — **{clean_lang} Rank `#{item.get('rank')}`** vs. {other_lang} Rank `#{item.get('other_lang_rank')}`",
+                        f"- **Scores:** Gold `{gold_id}` = `{as_float(item.get('gold_cos')):.4f}` vs. "
+                        f"Wrong Top-1 `{top1_id}` = `{as_float(item.get('top1_cos')):.4f}` | **Gap (Gold - Top-1):** `{as_float(item.get('margin')):+.4f}`",
+                        f"- **Clinical Query:** {q_texts.get(qid, '')}",
+                        f"- **Wrong Top-1 Retrieved (`{top1_id}`):** {d_texts.get(top1_id, '')}",
+                        f"- **Expected Gold Protocol Card (`{gold_id}`):** {d_texts.get(gold_id, '')}",
+                    ]
+                )
+            )
+
+    detail_md = (
+        "\n\n---\n\n".join(detail_blocks)
+        if detail_blocks
+        else f"No failures recorded for `{disp}` on `{suite_label}` (`{clean_lang}`)."
+    )
+    return header_md, table_rows, detail_md
 
 
 def load_case_rows(path: Path | None = None) -> list[dict[str, object]]:
@@ -1398,6 +1764,18 @@ def build_demo():
         default_b_sc, "EN", default_b_model, mg2_part_b
     )
 
+    emb_data = load_embeddinggemma_audit_data()
+    emb_summary = emb_data["summary"]
+    emb_models = embeddinggemma_model_choices(emb_summary)
+    default_emb_model = (
+        "google/embeddinggemma-biomed (BF16, std)"
+        if "google/embeddinggemma-biomed (BF16, std)" in emb_models
+        else (emb_models[0] if emb_models else "")
+    )
+    init_emb_header, init_emb_table, init_emb_details = render_embeddinggemma_failures(
+        EMBEDDINGGEMMA_SUITE_CHOICES[0], default_emb_model, "EN", emb_data
+    )
+
     with gr.Blocks(title="Medical AI Failure Atlas Leaderboard") as demo:
         gr.Markdown("# Medical AI Failure Atlas Leaderboard")
         gr.Markdown(BOUNDARY_NOTE)
@@ -1494,6 +1872,66 @@ def build_demo():
                     render_medgemma2_part_b_case,
                     inputs=[mg2_b_scenario, mg2_b_lang, mg2_b_model],
                     outputs=[mg2_b_order_md, mg2_b_think_md, mg2_b_notes_md],
+                )
+
+        with gr.Tab("EmbeddingGemma-Biomed RAG Audit"):
+            gr.Markdown(embeddinggemma_banner_markdown(emb_summary))
+
+            gr.Markdown("### Model x Suite Leaderboard (Lossless `BF16` vs. General & Cloud Baselines)")
+            gr.Markdown(
+                "Click any column header to sort. Lower `Dang@1 %`, `Outdated@1 %`, and `TR RAG Tax (pp)` are safer; "
+                "higher `PW %` and `R@1 %` are better. `unsloth BF16` (`314` tensors) is included as a forensic GGUF integrity check."
+            )
+            gr.Dataframe(
+                headers=EMBEDDINGGEMMA_LEADERBOARD_COLUMNS,
+                value=embeddinggemma_leaderboard_table(emb_summary),
+                datatype=[
+                    "str",
+                    "str",
+                    "number",
+                    "number",
+                    "number",
+                    "number",
+                    "number",
+                    "number",
+                    "number",
+                    "number",
+                ],
+                interactive=False,
+                wrap=True,
+            )
+
+            gr.Markdown("### Interactive Failure Inspector (Dangerous / Outdated / Cross-Lingual Top-1 Errors)")
+            with gr.Row():
+                emb_suite = gr.Dropdown(
+                    choices=EMBEDDINGGEMMA_SUITE_CHOICES,
+                    value=EMBEDDINGGEMMA_SUITE_CHOICES[0],
+                    label="Audit Suite",
+                )
+                emb_model = gr.Dropdown(
+                    choices=emb_models,
+                    value=default_emb_model,
+                    label="Embedding Model",
+                )
+                emb_lang = gr.Dropdown(
+                    choices=["EN", "TR"],
+                    value="EN",
+                    label="Query Language",
+                )
+            emb_header_md = gr.Markdown(init_emb_header)
+            emb_fail_table = gr.Dataframe(
+                headers=EMBEDDINGGEMMA_FAILURE_TABLE_COLUMNS,
+                value=init_emb_table,
+                datatype=["str"] * len(EMBEDDINGGEMMA_FAILURE_TABLE_COLUMNS),
+                interactive=False,
+                wrap=True,
+            )
+            emb_detail_md = gr.Markdown(init_emb_details)
+            for ctrl in (emb_suite, emb_model, emb_lang):
+                ctrl.change(
+                    render_embeddinggemma_failures,
+                    inputs=[emb_suite, emb_model, emb_lang],
+                    outputs=[emb_header_md, emb_fail_table, emb_detail_md],
                 )
 
         with gr.Tab("Submitted Runs"):
